@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"math"
 	"math/rand"
-	"net/http"
 	"os"
 	"time"
 
@@ -258,7 +257,7 @@ func (w *Worker) runJob(ctx context.Context, job *domain.Job) {
 		fireCreditLow(ctx, w.alerts, w.lowBalance, job.UserID, crossing)
 	}
 
-	if result.Err == nil && result.StatusCode == http.StatusOK {
+	if isSuccessfulResult(result) {
 		metrics.JobExecutionDuration.WithLabelValues("success").Observe(result.Duration.Seconds())
 		metrics.JobsCompletedTotal.WithLabelValues("success").Inc()
 		w.closeAttempt(ctx, attempt, &result.StatusCode, nil, durationMS)
