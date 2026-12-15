@@ -10,8 +10,8 @@ Fliq delivers HTTP calls for you, reliably. Push items into a **buffer** and Fli
 delivers them to your target **in order**, at a **rate limit you set**
 (per-second token bucket), backing off when the target returns `429` and
 honoring its `Retry-After`. Schedule one-off **jobs** for an exact time, or
-recurring **cron** schedules. Every delivery retries with backoff and has full
-per-attempt history. It runs on **just Postgres: no Redis, no Kafka, no
+recurring **cron** schedules. Every delivery retries with backoff; jobs keep a
+full per-attempt history, buffer items their retry count and latest outcome. It runs on **just Postgres: no Redis, no Kafka, no
 broker**. Two small Go binaries, one database.
 
 Don't want to run it? **[fliq.sh](https://fliq.sh)** hosts it with a free tier of
@@ -26,6 +26,9 @@ Only Docker is required. No Clerk account, no Redis, no external services.
 ```bash
 git clone https://github.com/fliq-sh/core-api.git && cd core-api
 
+# Your own HS256 signing secret (min 32 chars). Ports bind to 127.0.0.1 only.
+export JWT_SECRET="$(openssl rand -hex 32)"
+
 # Starts Postgres, runs migrations, then brings up the API + scheduler.
 docker compose --profile migrate --profile app up --build -d
 
@@ -34,11 +37,11 @@ curl localhost:8080/health
 ```
 
 Get an API token. Self-hosted Fliq authenticates with HS256 JWTs signed by
-`JWT_SECRET` (set in `docker-compose.yml`; **override it for anything real**).
+the `JWT_SECRET` you exported above.
 Mint one for any user id; the first authenticated request provisions that user.
 
 ```bash
-SECRET='dev-only-change-me-0123456789abcdef0123456789'   # must match the server's JWT_SECRET
+SECRET="$JWT_SECRET"   # must match the server's JWT_SECRET
 b64() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 h=$(printf '{"alg":"HS256","typ":"JWT"}' | b64)
 p=$(printf '{"sub":"local-user","exp":%d}' "$(($(date +%s)+31536000))" | b64)
@@ -56,7 +59,7 @@ export FLIQ_TOKEN=fliq_sk_...
 ### Try it
 
 ```bash
-# A rate-limited, strictly ordered buffer: at most 5 deliveries/sec to the target.
+# A rate-limited, strictly ordered buffer: a sustained 5 deliveries/sec (bucket capacity 5).
 curl -s -X POST localhost:8080/buffers \
   -H "Authorization: Bearer $FLIQ_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name":"orders","url":"https://httpbin.org/post","rate_limit":5}'
@@ -96,15 +99,19 @@ images are published to `ghcr.io/fliq-sh/core-api/{server,scheduler,migrate}`.
   The reaper resets anything whose heartbeat went stale (worker crashed, pod
   killed) back to `pending`, or to `failed` once retries are exhausted.
   In-flight executions are fenced when their lease is lost.
-- **Strict per-buffer ordering.** One item per buffer in flight; item N+1 is sent
+- **Strict per-buffer ordering** (with the supported single scheduler replica).
+  One item per buffer in flight; item N+1 is sent
   only after item N is terminal. Retries hold the line; a poison item that
   exhausts retries is marked `failed` and the buffer moves on.
   ([design](docs/design/buffer-delivery.md))
 - **DB-coordinated token bucket.** `rate_limit` is a true per-second rate,
   persisted in Postgres so it stays correct across replicas. A `429` from the
-  target reschedules the item for its `Retry-After` (60s if absent).
-- **At-least-once, with dedupe.** Every outbound request carries a stable
-  `X-Fliq-Delivery-Id` header so your endpoint can drop duplicates. Requests can
+  target reschedules the item for its `Retry-After` (60s if absent). A `429`
+  never fails an item and holds the buffer until the target accepts it, but it
+  does increment the item's `retry_count`, so it eats into the budget for later
+  non-429 failures.
+- **At-least-once, with dedupe.** Scheduled job executions, buffer deliveries
+  and completion webhooks carry a stable `X-Fliq-Delivery-Id` header so your endpoint can drop duplicates. Requests can
   be HMAC-signed; idempotency keys are supported on create.
 - **Failure alerts + dead-letter replay.** Slack, email, or webhook alerts on
   permanent failure; replay any failed job or buffer item.
@@ -136,7 +143,6 @@ The ones that matter when self-hosting:
 | `CLERK_JWKS_URL` | set only to use Clerk RS256 auth instead of the HS256 path |
 | `WORKER_COUNT` / `POLL_INTERVAL_SEC` | scheduler concurrency + poll cadence |
 | `DRAINER_CONCURRENCY` | how many buffers drain in parallel |
-| `FREE_CREDITS_PER_DAY` | daily execution allowance per user (default 100,000) |
 | `STRIPE_*` | optional — only needed for paid top-ups |
 | `RESEND_API_KEY` | optional — enables email alerts |
 
@@ -197,6 +203,7 @@ No seat fees. No contracts. Same code as this repo.
 eval "$(direnv hook zsh)"   # if not already in ~/.zshrc
 
 docker compose up -d postgres
+cp .envrc.example .envrc    # set JWT_SECRET (openssl rand -hex 32); drop CLERK_JWKS_URL for HS256 auth
 direnv allow
 goose -dir ./migrations postgres "$DATABASE_URL" up
 
@@ -213,7 +220,7 @@ See `CLAUDE.md` for the full local setup guide and coding conventions.
 
 ## Releases
 
-Push a `v*` tag to cut a release: CI runs, then `make dist` builds the binaries
+Push a SemVer tag (`v1.2.3` or `v1.2.3-rc.1`; anything else is rejected) to cut a release: CI runs, then `make dist` builds the binaries
 + `checksums.txt` into a GitHub Release with generated notes, and multi-arch
 images are pushed to `ghcr.io/fliq-sh/core-api/*`. Build the same archives
 locally with `make dist VERSION=v0.1.0`.

@@ -7,10 +7,12 @@ build:
 
 # Cross-compiled release archives + checksums in dist/ (used by release.yml).
 VERSION   ?= dev
+SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 LDFLAGS   := -s -w -X github.com/ErlanBelekov/dist-job-scheduler/internal/http/handler.Version=$(VERSION)
 
 dist:
+	@echo '$(VERSION)' | grep -Eq '^(dev|v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)$$' || { echo 'VERSION must be dev or vX.Y.Z[-pre]'; exit 1; }
 	rm -rf dist && mkdir -p dist
 	set -e; for p in $(PLATFORMS); do \
 		os=$${p%/*}; arch=$${p#*/}; name=fliq_$(VERSION)_$${os}_$${arch}; \
@@ -19,7 +21,8 @@ dist:
 			CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags="$(LDFLAGS)" -o dist/$$name/$$bin ./cmd/$$bin; \
 		done; \
 		cp README.md dist/$$name/; \
-		tar -C dist -czf dist/$$name.tar.gz $$name; \
+		tar -C dist --sort=name --mtime=@$(SOURCE_DATE_EPOCH) --owner=0 --group=0 --numeric-owner \
+			--mode='u+rwX,go+rX,go-w' -cf - $$name | gzip -n > dist/$$name.tar.gz; \
 		rm -rf dist/$$name; \
 	done
 	cd dist && sha256sum *.tar.gz > checksums.txt
