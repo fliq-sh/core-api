@@ -1,9 +1,28 @@
-.PHONY: build test test-int test-e2e test-all lint migrate migrate-reset install-hooks
+.PHONY: build dist test test-int test-e2e test-all lint migrate migrate-reset install-hooks
 
 # ── Build ─────────────────────────────────────────────
 build:
 	go build -v ./cmd/server/...
 	go build -v ./cmd/scheduler/...
+
+# Cross-compiled release archives + checksums in dist/ (used by release.yml).
+VERSION   ?= dev
+PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
+LDFLAGS   := -s -w -X github.com/ErlanBelekov/dist-job-scheduler/internal/http/handler.Version=$(VERSION)
+
+dist:
+	rm -rf dist && mkdir -p dist
+	set -e; for p in $(PLATFORMS); do \
+		os=$${p%/*}; arch=$${p#*/}; name=fliq_$(VERSION)_$${os}_$${arch}; \
+		mkdir -p dist/$$name; \
+		for bin in server scheduler; do \
+			CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags="$(LDFLAGS)" -o dist/$$name/$$bin ./cmd/$$bin; \
+		done; \
+		cp README.md dist/$$name/; \
+		tar -C dist -czf dist/$$name.tar.gz $$name; \
+		rm -rf dist/$$name; \
+	done
+	cd dist && sha256sum *.tar.gz > checksums.txt
 
 # ── Tests ─────────────────────────────────────────────
 test:
