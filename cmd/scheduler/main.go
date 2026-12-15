@@ -62,7 +62,7 @@ func main() {
 	}
 
 	notifier := scheduler.NewWebhookNotifier(logger, signingRepo)
-	alertNotifier := scheduler.NewAlertNotifier(logger, alertRepo, mailProvider)
+	alertNotifier := scheduler.NewAlertNotifier(logger, alertRepo, mailProvider, cfg.AlertAttribution)
 
 	lowBalance := scheduler.LowBalanceConfig{
 		Threshold: cfg.LowBalanceThreshold,

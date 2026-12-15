@@ -71,6 +71,10 @@ type Config struct {
 	ResendAPIKey   string `env:"RESEND_API_KEY"`
 	AlertEmailFrom string `env:"ALERT_EMAIL_FROM" envDefault:"alerts@fliq.sh"`
 
+	// AlertAttribution appends a "Sent by Fliq · fliq.sh" footer to Slack and
+	// email alerts. Webhook payloads are never touched. Set false to drop it.
+	AlertAttribution bool `env:"ALERT_ATTRIBUTION" envDefault:"true"`
+
 	// AppBaseURL is the public base URL used to build email-verification confirm
 	// links (e.g. https://api.fliq.sh). Falls back to localhost for local dev.
 	AppBaseURL string `env:"APP_BASE_URL" envDefault:"http://localhost:8080"`
