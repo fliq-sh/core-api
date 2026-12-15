@@ -230,7 +230,7 @@ func (d *BufferDrainer) runItem(ctx context.Context, buf *domain.Buffer, item *d
 	}
 
 	// Success
-	if result.Err == nil && result.StatusCode >= 200 && result.StatusCode < 300 {
+	if isSuccessfulResult(result) {
 		if completeErr := d.repo.CompleteItem(ctx, item.ID, result.StatusCode); completeErr != nil {
 			d.logger.ErrorContext(ctx, "complete buffer item", "item_id", item.ID, "error", completeErr)
 		}

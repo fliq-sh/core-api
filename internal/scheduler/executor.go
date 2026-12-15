@@ -67,6 +67,12 @@ type ExecutionResult struct {
 	RetryAfter *time.Duration // populated when status is 429 and Retry-After header is present
 }
 
+// isSuccessfulResult reports whether an execution counts as delivered: the
+// target answered with any 2xx and no transport error occurred.
+func isSuccessfulResult(r ExecutionResult) bool {
+	return r.Err == nil && r.StatusCode >= 200 && r.StatusCode < 300
+}
+
 func (e *Executor) Run(ctx context.Context, job *domain.Job, signingSecret string) ExecutionResult {
 	start := time.Now()
 

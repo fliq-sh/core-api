@@ -42,7 +42,7 @@ Each execution generates a new UUID v4, set as `X-Request-ID` on the outbound re
 ## Response handling
 
 - Body is always drained (`io.Copy(io.Discard, resp.Body)`) and closed, even on error. This enables HTTP connection reuse — without draining, Go's transport marks the connection as unusable.
-- Only `HTTP 200` counts as success. All other status codes are treated as failures and trigger retry logic.
+- Any `2xx` status counts as success (e.g. `204 No Content` from webhook-style endpoints). All other status codes are treated as failures and trigger retry logic.
 
 ## No HTTP inside DB transactions
 
