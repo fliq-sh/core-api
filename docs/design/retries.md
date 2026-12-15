@@ -33,7 +33,7 @@ Progression: 30s → 60s → 90s → 120s → ...
 
 ## Three outcomes per execution
 
-1. **Success** (`HTTP 200`): mark job `completed`, send webhook notification.
+1. **Success** (any `2xx`, no transport error): mark job `completed`, send webhook notification.
 
 2. **Retriable failure** (`retryCount < maxRetries`): compute next retry time via backoff, call `repo.Reschedule()` — resets status to `pending`, increments `retry_count`, sets new `scheduled_at`, clears `claimed_at/claimed_by/heartbeat_at`. Job re-enters the claim queue.
 

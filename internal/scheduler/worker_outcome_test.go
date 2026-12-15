@@ -17,6 +17,7 @@ import (
 
 type outcomeCounts struct {
 	completed, rescheduled, failed atomic.Int32
+	deducted                       atomic.Int32
 	attemptStatus                  atomic.Int32
 	attemptHadErr                  atomic.Bool
 }
@@ -55,6 +56,7 @@ func newOutcomeWorker(t *testing.T, c *outcomeCounts) *Worker {
 	credits := &testutil.MockCreditRepository{
 		HasCreditsFn: func(context.Context, string) (bool, error) { return true, nil },
 		DeductFn: func(context.Context, string, string, int64) (*repository.LowBalanceCrossing, error) {
+			c.deducted.Add(1)
 			return nil, nil
 		},
 	}
@@ -108,6 +110,9 @@ func TestWorker_RunJob_StatusCodeOutcome(t *testing.T) {
 
 			if got := hits.Load(); got != 1 {
 				t.Fatalf("target hit %d times, want 1", got)
+			}
+			if got := c.deducted.Load(); got != 1 {
+				t.Errorf("credits deducted %d times, want exactly 1 per attempt", got)
 			}
 			if got := c.attemptStatus.Load(); got != int32(tt.code) {
 				t.Errorf("attempt status_code = %d, want %d", got, tt.code)
