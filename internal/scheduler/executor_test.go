@@ -62,6 +62,26 @@ func TestExecutor_Run_NonOK_Status(t *testing.T) {
 	}
 }
 
+func TestExecutor_Run_429_DecimalRetryAfter(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "2.0")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	exec := testExecutor()
+	job := testutil.NewJob(testutil.WithURL(srv.URL), testutil.WithMethod("GET"))
+
+	result := exec.Run(context.Background(), job, "")
+
+	if result.RetryAfter == nil {
+		t.Fatal("RetryAfter = nil, want 2s")
+	}
+	if *result.RetryAfter != 2*time.Second {
+		t.Errorf("RetryAfter = %v, want 2s", *result.RetryAfter)
+	}
+}
+
 func TestExecutor_Run_Timeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(2 * time.Second)
