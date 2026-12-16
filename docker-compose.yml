@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: scheduler
       POSTGRES_DB: scheduler
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -39,7 +39,7 @@ services:
       # (min 32 chars). Leave CLERK_JWKS_URL unset to keep this HS256 path.
       JWT_SECRET: "${JWT_SECRET:-dev-only-change-me-0123456789abcdef0123456789}"
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
