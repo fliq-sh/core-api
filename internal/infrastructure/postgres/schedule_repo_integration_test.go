@@ -161,8 +161,8 @@ func TestScheduleRepo_ClaimAndFire(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 
-	computeNext := func(sched *domain.Schedule) time.Time {
-		return time.Now().Add(5 * time.Minute)
+	computeNext := func(sched *domain.Schedule) (time.Time, error) {
+		return time.Now().Add(5 * time.Minute), nil
 	}
 	creditFilter := func(_ context.Context, _ string) bool {
 		return true
@@ -211,8 +211,8 @@ func TestScheduleRepo_ClaimAndFire_CreditFilterSkip(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 
-	computeNext := func(_ *domain.Schedule) time.Time {
-		return time.Now().Add(5 * time.Minute)
+	computeNext := func(_ *domain.Schedule) (time.Time, error) {
+		return time.Now().Add(5 * time.Minute), nil
 	}
 	// Credit filter rejects
 	creditFilter := func(_ context.Context, _ string) bool {
@@ -234,5 +234,64 @@ func TestScheduleRepo_ClaimAndFire_CreditFilterSkip(t *testing.T) {
 	}
 	if updated.NextRunAt.Before(time.Now()) {
 		t.Fatal("expected next_run_at to be advanced even when credits rejected")
+	}
+}
+
+func TestScheduleRepo_ClaimAndFire_ComputeNextErrorPausesSchedule(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	testutil.TruncateAll(t, pool)
+	userID := testutil.UserID()
+	testutil.SeedUser(t, pool, userID)
+
+	repo := postgres.NewScheduleRepository(pool, slog.Default())
+	ctx := context.Background()
+
+	bad := testutil.NewSchedule(testutil.WithScheduleUserID(userID))
+	bad.Name = "never-fires"
+	bad.CronExpr = "0 0 30 2 *"
+	bad.NextRunAt = time.Time{}
+	badCreated, err := repo.Create(ctx, bad)
+	if err != nil {
+		t.Fatalf("create bad: %v", err)
+	}
+
+	good := testutil.NewSchedule(testutil.WithScheduleUserID(userID))
+	good.Name = "fires"
+	good.NextRunAt = time.Now().Add(-time.Minute)
+	goodCreated, err := repo.Create(ctx, good)
+	if err != nil {
+		t.Fatalf("create good: %v", err)
+	}
+
+	computeNext := func(s *domain.Schedule) (time.Time, error) {
+		if s.ID == badCreated.ID {
+			return time.Time{}, domain.ErrInvalidCronExpr
+		}
+		return time.Now().Add(5 * time.Minute), nil
+	}
+	creditFilter := func(_ context.Context, _ string) bool { return true }
+
+	jobs, err := repo.ClaimAndFire(ctx, 100, computeNext, creditFilter)
+	if err != nil {
+		t.Fatalf("claim and fire: %v", err)
+	}
+	if len(jobs) != 1 || jobs[0].ScheduleID == nil || *jobs[0].ScheduleID != goodCreated.ID {
+		t.Fatalf("fired %d jobs, want exactly one for the good schedule", len(jobs))
+	}
+
+	updated, err := repo.GetByID(ctx, badCreated.ID, userID)
+	if err != nil {
+		t.Fatalf("get bad: %v", err)
+	}
+	if !updated.Paused {
+		t.Fatal("expected never-firing schedule to be paused")
+	}
+
+	jobs, err = repo.ClaimAndFire(ctx, 100, computeNext, creditFilter)
+	if err != nil {
+		t.Fatalf("second claim and fire: %v", err)
+	}
+	if len(jobs) != 0 {
+		t.Fatalf("second tick fired %d jobs, want 0", len(jobs))
 	}
 }

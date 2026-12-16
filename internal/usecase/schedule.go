@@ -41,6 +41,12 @@ func (u *ScheduleUsecase) CreateSchedule(ctx context.Context, input CreateSchedu
 	if err != nil {
 		return nil, domain.ErrInvalidCronExpr
 	}
+	// cron accepts some expressions that can never match (e.g. "0 0 30 2 *");
+	// Next returns the zero time for them.
+	nextRunAt := sched.Next(time.Now())
+	if nextRunAt.IsZero() {
+		return nil, domain.ErrInvalidCronExpr
+	}
 
 	if input.Headers == nil {
 		input.Headers = make(map[string]string)
@@ -58,8 +64,6 @@ func (u *ScheduleUsecase) CreateSchedule(ctx context.Context, input CreateSchedu
 	if input.Backoff == "" {
 		input.Backoff = domain.BackoffExponential
 	}
-
-	nextRunAt := sched.Next(time.Now())
 
 	s := &domain.Schedule{
 		UserID:         input.UserID,

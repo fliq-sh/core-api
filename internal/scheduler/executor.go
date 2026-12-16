@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -139,19 +140,53 @@ func (e *Executor) Run(ctx context.Context, job *domain.Job, signingSecret strin
 	result := ExecutionResult{StatusCode: resp.StatusCode, Duration: duration}
 
 	if resp.StatusCode == http.StatusTooManyRequests {
-		if ra := resp.Header.Get("Retry-After"); ra != "" {
-			if seconds, parseErr := strconv.Atoi(ra); parseErr == nil {
-				d := time.Duration(seconds) * time.Second
-				result.RetryAfter = &d
-			} else if t, parseErr := http.ParseTime(ra); parseErr == nil {
-				d := time.Until(t)
-				if d < 0 {
-					d = 0
-				}
-				result.RetryAfter = &d
-			}
+		if d, ok := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok {
+			result.RetryAfter = &d
 		}
 	}
 
 	return result
+}
+
+// parseRetryAfter parses a Retry-After header value as either delay-seconds or
+// an HTTP-date. Delay-seconds may be fractional (Shopify sends "2.0"); only
+// plain non-negative decimals are accepted, so signs, exponents, NaN and Inf
+// are rejected. A date in the past yields zero.
+func parseRetryAfter(v string, now time.Time) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	if isPlainDecimal(v) {
+		seconds, err := strconv.ParseFloat(v, 64)
+		if err != nil || seconds > maxRetryAfterSeconds {
+			return 0, false
+		}
+		return time.Duration(seconds * float64(time.Second)), true
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(t.Sub(now), 0), true
+	}
+	return 0, false
+}
+
+// maxRetryAfterSeconds keeps the conversion to time.Duration from overflowing.
+const maxRetryAfterSeconds = float64(math.MaxInt64 / int64(time.Second))
+
+// isPlainDecimal reports whether s matches DIGIT+ [ "." DIGIT+ ].
+func isPlainDecimal(s string) bool {
+	intPart, frac, hasDot := strings.Cut(s, ".")
+	return allDigits(intPart) && (!hasDot || allDigits(frac))
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
