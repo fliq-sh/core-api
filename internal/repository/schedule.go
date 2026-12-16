@@ -23,5 +23,5 @@ type ScheduleRepository interface {
 	// Atomic: claim due schedules, create jobs, advance next_run_at — all in one tx.
 	// creditFilter is called per schedule before inserting the job; returning false
 	// skips the job but still advances next_run_at.
-	ClaimAndFire(ctx context.Context, limit int, computeNext func(*domain.Schedule) time.Time, creditFilter func(ctx context.Context, userID string) bool) ([]*domain.Job, error)
+	ClaimAndFire(ctx context.Context, limit int, computeNext func(*domain.Schedule) (time.Time, error), creditFilter func(ctx context.Context, userID string) bool) ([]*domain.Job, error)
 }

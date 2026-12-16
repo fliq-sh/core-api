@@ -263,7 +263,7 @@ type MockScheduleRepository struct {
 	ListFn         func(ctx context.Context, input repository.ListSchedulesInput) ([]*domain.Schedule, error)
 	SetPausedFn    func(ctx context.Context, id, userID string, paused bool) error
 	DeleteFn       func(ctx context.Context, id, userID string) error
-	ClaimAndFireFn func(ctx context.Context, limit int, computeNext func(*domain.Schedule) time.Time, creditFilter func(ctx context.Context, userID string) bool) ([]*domain.Job, error)
+	ClaimAndFireFn func(ctx context.Context, limit int, computeNext func(*domain.Schedule) (time.Time, error), creditFilter func(ctx context.Context, userID string) bool) ([]*domain.Job, error)
 }
 
 func (m *MockScheduleRepository) Create(ctx context.Context, s *domain.Schedule) (*domain.Schedule, error) {
@@ -303,7 +303,7 @@ func (m *MockScheduleRepository) Delete(ctx context.Context, id, userID string) 
 	return nil
 }
 
-func (m *MockScheduleRepository) ClaimAndFire(ctx context.Context, limit int, computeNext func(*domain.Schedule) time.Time, creditFilter func(ctx context.Context, userID string) bool) ([]*domain.Job, error) {
+func (m *MockScheduleRepository) ClaimAndFire(ctx context.Context, limit int, computeNext func(*domain.Schedule) (time.Time, error), creditFilter func(ctx context.Context, userID string) bool) ([]*domain.Job, error) {
 	if m.ClaimAndFireFn != nil {
 		return m.ClaimAndFireFn(ctx, limit, computeNext, creditFilter)
 	}

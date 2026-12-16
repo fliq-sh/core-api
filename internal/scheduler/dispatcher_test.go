@@ -18,7 +18,7 @@ func TestDispatcher_DispatchesOnInterval(t *testing.T) {
 		var dispatchCount atomic.Int32
 
 		schedRepo := &testutil.MockScheduleRepository{
-			ClaimAndFireFn: func(ctx context.Context, limit int, computeNext func(*domain.Schedule) time.Time, creditFilter func(ctx context.Context, userID string) bool) ([]*domain.Job, error) {
+			ClaimAndFireFn: func(ctx context.Context, limit int, computeNext func(*domain.Schedule) (time.Time, error), creditFilter func(ctx context.Context, userID string) bool) ([]*domain.Job, error) {
 				dispatchCount.Add(1)
 				return nil, nil
 			},
@@ -56,7 +56,7 @@ func TestDispatcher_GracefulShutdown(t *testing.T) {
 		var dispatchCount atomic.Int32
 
 		schedRepo := &testutil.MockScheduleRepository{
-			ClaimAndFireFn: func(ctx context.Context, limit int, computeNext func(*domain.Schedule) time.Time, creditFilter func(ctx context.Context, userID string) bool) ([]*domain.Job, error) {
+			ClaimAndFireFn: func(ctx context.Context, limit int, computeNext func(*domain.Schedule) (time.Time, error), creditFilter func(ctx context.Context, userID string) bool) ([]*domain.Job, error) {
 				dispatchCount.Add(1)
 				return nil, nil
 			},

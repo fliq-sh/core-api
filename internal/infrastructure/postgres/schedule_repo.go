@@ -139,7 +139,7 @@ func (r *ScheduleRepository) Delete(ctx context.Context, id, userID string) erro
 // All operations happen in a single transaction — no partial state on crash.
 // creditFilter is evaluated per schedule; if it returns false the job is skipped but
 // next_run_at is still advanced so the schedule is not stuck.
-func (r *ScheduleRepository) ClaimAndFire(ctx context.Context, limit int, computeNext func(*domain.Schedule) time.Time, creditFilter func(ctx context.Context, userID string) bool) ([]*domain.Job, error) {
+func (r *ScheduleRepository) ClaimAndFire(ctx context.Context, limit int, computeNext func(*domain.Schedule) (time.Time, error), creditFilter func(ctx context.Context, userID string) bool) ([]*domain.Job, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
@@ -181,7 +181,23 @@ func (r *ScheduleRepository) ClaimAndFire(ctx context.Context, limit int, comput
 	var firedJobs []*domain.Job
 
 	for _, s := range schedules {
-		next := computeNext(s)
+		next, nextErr := computeNext(s)
+		if nextErr != nil {
+			// A schedule that can never fire again would otherwise be claimed on
+			// every tick. Pause it so the owner sees it and the dispatcher moves on.
+			r.logger.ErrorContext(ctx, "pausing schedule: cannot compute next run",
+				"schedule_id", s.ID,
+				"cron_expr", s.CronExpr,
+				"error", nextErr,
+			)
+			if _, updateErr := tx.Exec(ctx,
+				`UPDATE schedules SET paused = TRUE, updated_at = NOW() WHERE id = $1`,
+				s.ID,
+			); updateErr != nil {
+				return nil, fmt.Errorf("pause schedule %s: %w", s.ID, updateErr)
+			}
+			continue
+		}
 		idempotencyKey := fmt.Sprintf("sched:%s:%d", s.ID, s.NextRunAt.Unix())
 
 		// Check credits before inserting. creditFilter uses a separate connection

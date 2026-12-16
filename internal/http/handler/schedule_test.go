@@ -78,6 +78,23 @@ func TestCreateSchedule_InvalidCron(t *testing.T) {
 	}
 }
 
+func TestCreateSchedule_NeverFiringCron(t *testing.T) {
+	r := setupScheduleRouter(&testutil.MockScheduleRepository{}, &testutil.MockJobRepository{})
+
+	body := `{"name":"feb-30","cron_expr":"0 0 30 2 *","url":"https://example.com/hook"}`
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/schedules", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body = %s", w.Code, http.StatusBadRequest, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "Invalid cron expression") {
+		t.Errorf("body = %s, want invalid cron expression error", w.Body.String())
+	}
+}
+
 func TestCreateSchedule_NameConflict(t *testing.T) {
 	schedRepo := &testutil.MockScheduleRepository{
 		CreateFn: func(_ context.Context, _ *domain.Schedule) (*domain.Schedule, error) {

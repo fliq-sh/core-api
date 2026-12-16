@@ -62,6 +62,34 @@ func TestCreateSchedule_InvalidCron(t *testing.T) {
 	}
 }
 
+func TestCreateSchedule_NeverFiringCron(t *testing.T) {
+	t.Parallel()
+
+	for _, expr := range []string{"0 0 30 2 *", "0 0 31 4 *", "0 0 31 2,4,6,9,11 *", ", * * * *"} {
+		t.Run(expr, func(t *testing.T) {
+			t.Parallel()
+			schedRepo := &testutil.MockScheduleRepository{
+				CreateFn: func(_ context.Context, _ *domain.Schedule) (*domain.Schedule, error) {
+					t.Fatal("repo.Create must not be called for a never-firing expression")
+					return nil, nil
+				},
+			}
+			uc := usecase.NewScheduleUsecase(schedRepo, &testutil.MockJobRepository{})
+
+			_, err := uc.CreateSchedule(context.Background(), usecase.CreateScheduleInput{
+				UserID:   "user-1",
+				Name:     "never",
+				CronExpr: expr,
+				URL:      "https://example.com/hook",
+				Method:   "POST",
+			})
+			if !errors.Is(err, domain.ErrInvalidCronExpr) {
+				t.Fatalf("expected ErrInvalidCronExpr, got %v", err)
+			}
+		})
+	}
+}
+
 func TestCreateSchedule_DefaultValues(t *testing.T) {
 	t.Parallel()
 

@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -64,18 +65,21 @@ func (d *Dispatcher) dispatch(ctx context.Context) {
 }
 
 // computeNext returns the next future run time for the schedule, skipping any missed runs.
-func (d *Dispatcher) computeNext(s *domain.Schedule) time.Time {
+// It returns an error if the expression is unparseable or can never fire again
+// (e.g. "0 0 30 2 *"), for which cron's Next returns the zero time.
+func (d *Dispatcher) computeNext(s *domain.Schedule) (time.Time, error) {
 	sched, err := cron.ParseStandard(s.CronExpr)
 	if err != nil {
-		// Expression was validated on create; this should never happen.
-		d.logger.Error("invalid cron expression in schedule", "schedule_id", s.ID, "cron_expr", s.CronExpr, "error", err)
-		return time.Now().Add(time.Hour) // safe fallback
+		return time.Time{}, fmt.Errorf("parse cron expression %q: %w", s.CronExpr, domain.ErrInvalidCronExpr)
 	}
 
-	next := sched.Next(s.NextRunAt)
-	now := time.Now()
-	for next.Before(now) {
-		next = sched.Next(next)
+	from := s.NextRunAt
+	if now := time.Now(); from.Before(now) {
+		from = now
 	}
-	return next
+	next := sched.Next(from)
+	if next.IsZero() {
+		return time.Time{}, fmt.Errorf("cron expression %q never fires: %w", s.CronExpr, domain.ErrInvalidCronExpr)
+	}
+	return next, nil
 }
