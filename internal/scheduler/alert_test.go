@@ -26,7 +26,7 @@ func TestBuildAlertBody_Slack(t *testing.T) {
 		StatusCode:   &code,
 		Attempts:     4,
 	}
-	body, err := buildAlertBody(domain.AlertChannelSlack, event)
+	body, err := buildAlertBody(domain.AlertChannelSlack, event, "")
 	if err != nil {
 		t.Fatalf("buildAlertBody: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestBuildAlertBody_Webhook(t *testing.T) {
 		Attempts:     3,
 		FailedAt:     time.Now(),
 	}
-	body, err := buildAlertBody(domain.AlertChannelWebhook, event)
+	body, err := buildAlertBody(domain.AlertChannelWebhook, event, "")
 	if err != nil {
 		t.Fatalf("buildAlertBody: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestNotifyFailure_RepoErrorTolerated(t *testing.T) {
 			return nil, context.DeadlineExceeded
 		},
 	}
-	n := NewAlertNotifier(slog.Default(), repo, &testutil.FakeMailer{})
+	n := NewAlertNotifier(slog.Default(), repo, &testutil.FakeMailer{}, true)
 	// notifyFailure swallows the repo error (logged, not returned).
 	n.notifyFailure(context.Background(), domain.AlertEvent{UserID: "user-1"})
 }
@@ -133,7 +133,7 @@ func TestBuildAlertBody_Email(t *testing.T) {
 		LastError:    "boom",
 		Attempts:     4,
 	}
-	body, err := buildAlertBody(domain.AlertChannelEmail, event)
+	body, err := buildAlertBody(domain.AlertChannelEmail, event, "")
 	if err != nil {
 		t.Fatalf("buildAlertBody: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestBuildCreditLowBody_Webhook(t *testing.T) {
 		Balance: 42, Threshold: 100, RecentBurn: 500,
 		TopUpURL: "https://fliq.sh/billing", CrossedAt: time.Now(),
 	}
-	body, err := buildCreditLowBody(domain.AlertChannelWebhook, event)
+	body, err := buildCreditLowBody(domain.AlertChannelWebhook, event, "")
 	if err != nil {
 		t.Fatalf("buildCreditLowBody: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestBuildCreditLowBody_Webhook(t *testing.T) {
 func TestBuildCreditLowBody_SlackAndEmail(t *testing.T) {
 	event := domain.CreditLowEvent{Balance: 42, Threshold: 100, RecentBurn: 500, TopUpURL: "https://fliq.sh/billing"}
 
-	slackBody, err := buildCreditLowBody(domain.AlertChannelSlack, event)
+	slackBody, err := buildCreditLowBody(domain.AlertChannelSlack, event, "")
 	if err != nil {
 		t.Fatalf("slack: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestBuildCreditLowBody_SlackAndEmail(t *testing.T) {
 		t.Errorf("slack text missing balance/link: %q", slack["text"])
 	}
 
-	emailBody, err := buildCreditLowBody(domain.AlertChannelEmail, event)
+	emailBody, err := buildCreditLowBody(domain.AlertChannelEmail, event, "")
 	if err != nil {
 		t.Fatalf("email: %v", err)
 	}
@@ -264,4 +264,69 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("condition not met within timeout")
+}
+
+func TestBuildBodies_AttributionFooter(t *testing.T) {
+	failure := domain.AlertEvent{ResourceType: domain.AlertResourceJob, ResourceID: "job-1", LastError: "boom", FailedAt: time.Now()}
+	low := domain.CreditLowEvent{Balance: 42, Threshold: 100, CrossedAt: time.Now()}
+
+	text := func(t *testing.T, ct domain.AlertChannelType, body []byte) string {
+		t.Helper()
+		if ct != domain.AlertChannelSlack {
+			return string(body)
+		}
+		var payload map[string]string
+		if err := json.Unmarshal(body, &payload); err != nil {
+			t.Fatalf("unmarshal slack: %v", err)
+		}
+		return payload["text"]
+	}
+
+	for _, ct := range []domain.AlertChannelType{domain.AlertChannelSlack, domain.AlertChannelEmail} {
+		for _, footer := range []string{AlertAttribution, ""} {
+			fb, err := buildAlertBody(ct, failure, footer)
+			if err != nil {
+				t.Fatalf("buildAlertBody(%s): %v", ct, err)
+			}
+			lb, err := buildCreditLowBody(ct, low, footer)
+			if err != nil {
+				t.Fatalf("buildCreditLowBody(%s): %v", ct, err)
+			}
+			for _, got := range []string{text(t, ct, fb), text(t, ct, lb)} {
+				has := strings.Contains(got, AlertAttribution)
+				if footer != "" && !has {
+					t.Errorf("%s text %q missing attribution", ct, got)
+				}
+				if footer == "" && has {
+					t.Errorf("%s text %q has attribution while disabled", ct, got)
+				}
+			}
+		}
+	}
+}
+
+func TestBuildBodies_WebhookNeverAttributed(t *testing.T) {
+	fb, err := buildAlertBody(domain.AlertChannelWebhook, domain.AlertEvent{ResourceID: "job-1", FailedAt: time.Now()}, AlertAttribution)
+	if err != nil {
+		t.Fatalf("buildAlertBody: %v", err)
+	}
+	lb, err := buildCreditLowBody(domain.AlertChannelWebhook, domain.CreditLowEvent{CrossedAt: time.Now()}, AlertAttribution)
+	if err != nil {
+		t.Fatalf("buildCreditLowBody: %v", err)
+	}
+	for _, b := range [][]byte{fb, lb} {
+		if strings.Contains(string(b), "Sent by") {
+			t.Errorf("webhook payload carries attribution: %s", b)
+		}
+	}
+}
+
+func TestNewAlertNotifier_AttributionFlag(t *testing.T) {
+	repo := &testutil.MockAlertChannelRepository{}
+	if n := NewAlertNotifier(slog.Default(), repo, &testutil.FakeMailer{}, true); n.footer != AlertAttribution {
+		t.Errorf("footer = %q, want %q", n.footer, AlertAttribution)
+	}
+	if n := NewAlertNotifier(slog.Default(), repo, &testutil.FakeMailer{}, false); n.footer != "" {
+		t.Errorf("footer = %q, want empty when disabled", n.footer)
+	}
 }

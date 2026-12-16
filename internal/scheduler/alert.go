@@ -40,16 +40,25 @@ type AlertNotifier struct {
 	mailer mailer.Provider
 	repo   repository.AlertChannelRepository
 	logger *slog.Logger
+	// footer is appended to human-facing (Slack/email) messages. Empty when
+	// attribution is disabled. Never added to machine webhook payloads.
+	footer string
 }
 
-func NewAlertNotifier(logger *slog.Logger, repo repository.AlertChannelRepository, mail mailer.Provider) *AlertNotifier {
-	return newAlertNotifier(logger, repo, mail, &http.Client{
+// NewAlertNotifier builds the production notifier. attribution toggles the
+// "Sent by Fliq" footer on Slack and email alerts.
+func NewAlertNotifier(logger *slog.Logger, repo repository.AlertChannelRepository, mail mailer.Provider, attribution bool) *AlertNotifier {
+	n := newAlertNotifier(logger, repo, mail, &http.Client{
 		Timeout: 10 * time.Second,
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 			DialContext:     safedialer.NewSafeDialContext(5*time.Second, 30*time.Second),
 		},
 	})
+	if attribution {
+		n.footer = AlertAttribution
+	}
+	return n
 }
 
 // newAlertNotifier lets tests inject a client without the SSRF-safe dialer so
@@ -124,7 +133,7 @@ func (n *AlertNotifier) notifyCreditLow(ctx context.Context, event domain.Credit
 		return
 	}
 	for _, ch := range channels {
-		body, buildErr := buildCreditLowBody(ch.Type, event)
+		body, buildErr := buildCreditLowBody(ch.Type, event, n.footer)
 		if buildErr != nil {
 			n.logger.ErrorContext(ctx, "build credit_low body", "channel_id", ch.ID, "error", buildErr)
 			continue
@@ -140,7 +149,7 @@ func (n *AlertNotifier) notifyFailure(ctx context.Context, event domain.AlertEve
 		return
 	}
 	for _, ch := range channels {
-		body, buildErr := buildAlertBody(ch.Type, event)
+		body, buildErr := buildAlertBody(ch.Type, event, n.footer)
 		if buildErr != nil {
 			n.logger.ErrorContext(ctx, "build alert body", "channel_id", ch.ID, "error", buildErr)
 			continue
@@ -202,6 +211,22 @@ func (n *AlertNotifier) deliverHTTP(ctx context.Context, ch *domain.AlertChannel
 		"channel_id", ch.ID, "type", ch.Type, "status_code", resp.StatusCode)
 }
 
+// AlertAttribution is the footer line appended to Slack and email alerts when
+// attribution is enabled (ALERT_ATTRIBUTION, default on).
+const AlertAttribution = "Sent by Fliq · fliq.sh"
+
+// withFooter appends the attribution footer to a human-readable message in the
+// channel's style. A no-op when footer is empty.
+func withFooter(t domain.AlertChannelType, msg, footer string) string {
+	if footer == "" {
+		return msg
+	}
+	if t == domain.AlertChannelSlack {
+		return msg + "\n_" + footer + "_"
+	}
+	return msg + "\n\n-- \n" + footer
+}
+
 // Email subjects for the two event kinds.
 const (
 	alertEmailSubject = "🔴 Fliq: an endpoint failed permanently"
@@ -221,13 +246,14 @@ type creditLowWebhookPayload struct {
 
 // buildAlertBody renders a failure event into the body shape expected by the
 // channel type: a plain-text message for email, a Slack incoming-webhook
-// message, or a structured JSON webhook payload.
-func buildAlertBody(t domain.AlertChannelType, event domain.AlertEvent) ([]byte, error) {
+// message, or a structured JSON webhook payload. footer (may be empty) is
+// appended to the email and Slack text only.
+func buildAlertBody(t domain.AlertChannelType, event domain.AlertEvent, footer string) ([]byte, error) {
 	switch t {
 	case domain.AlertChannelEmail:
-		return []byte(alertMessage(event)), nil
+		return []byte(withFooter(t, alertMessage(event), footer)), nil
 	case domain.AlertChannelSlack:
-		return json.Marshal(map[string]string{"text": alertMessage(event)})
+		return json.Marshal(map[string]string{"text": withFooter(t, alertMessage(event), footer)})
 	case domain.AlertChannelWebhook:
 		fallthrough
 	default:
@@ -247,13 +273,13 @@ func buildAlertBody(t domain.AlertChannelType, event domain.AlertEvent) ([]byte,
 }
 
 // buildCreditLowBody renders a low-balance warning into the channel's body
-// shape. Same dispatch rules as buildAlertBody.
-func buildCreditLowBody(t domain.AlertChannelType, event domain.CreditLowEvent) ([]byte, error) {
+// shape. Same dispatch rules as buildAlertBody, including the footer.
+func buildCreditLowBody(t domain.AlertChannelType, event domain.CreditLowEvent, footer string) ([]byte, error) {
 	switch t {
 	case domain.AlertChannelEmail:
-		return []byte(creditLowMessage(event)), nil
+		return []byte(withFooter(t, creditLowMessage(event), footer)), nil
 	case domain.AlertChannelSlack:
-		return json.Marshal(map[string]string{"text": creditLowMessage(event)})
+		return json.Marshal(map[string]string{"text": withFooter(t, creditLowMessage(event), footer)})
 	case domain.AlertChannelWebhook:
 		fallthrough
 	default:

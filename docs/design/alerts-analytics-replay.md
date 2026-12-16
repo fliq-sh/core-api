@@ -20,6 +20,9 @@ retries — i.e. reaches a *permanent* failure, including the out-of-credits fai
   structured JSON payload (`resource_type`, `resource_id`, `last_error`,
   `status_code`, `attempts`, …). Body shaping is a pure function (`buildAlertBody`)
   so it is unit-tested without the network.
+- Human-facing messages (Slack text, email body) end with a one-line
+  `Sent by Fliq · fliq.sh` footer. Machine `webhook` payloads never carry it.
+  Self-hosters can drop it with `ALERT_ATTRIBUTION=false` on the scheduler.
 - Outbound delivery uses the same SSRF-safe dialer as the executor/webhook paths.
 - **`email` is intentionally not implemented yet** — it needs a mail provider and
   credentials this service does not have. The type enum is open for it later; the
